@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Globe Study — diagnostics</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  body{background:#05080f;color:#e9eef7;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+       margin:0;padding:20px 16px 40px;-webkit-text-size-adjust:100%}
+  h1{font-size:17px;margin:0 0 4px}
+  p.sub{color:#9aa8bf;margin:0 0 18px;font-size:12.5px}
+  .row{border-top:1px solid rgba(255,255,255,.12);padding:9px 0}
+  .name{color:#9aa8bf;font-size:12px}
+  .val{word-break:break-all;white-space:pre-wrap}
+  .ok{color:#57d98b}.bad{color:#ff7a7a}.warn{color:#ffc861}
+  #verdict{margin:16px 0;padding:12px 14px;border-radius:10px;background:#111726;
+           border:1px solid rgba(255,255,255,.14);font-size:13.5px;line-height:1.5}
+  button{margin-top:16px;background:#6fd3ff;border:0;color:#04202c;font:600 14px/1 inherit;
+         padding:11px 16px;border-radius:999px}
+  pre{background:#0b111d;border:1px solid rgba(255,255,255,.1);border-radius:8px;
+      padding:10px;overflow:auto;font-size:11.5px}
+</style>
+</head>
+<body>
+<h1>Globe Study diagnostics</h1>
+<p class="sub">Checks what this host actually returns. Copy the report at the bottom.</p>
+<div id="verdict">Running…</div>
+<div id="out"></div>
+<button id="copy">Copy report</button>
+<button id="reset">Reset app (clear caches)</button>
+<pre id="report"></pre>
+
+<script>
+const out = document.getElementById('out');
+const lines = [];
+
+function row(name, value, cls) {
+  const d = document.createElement('div');
+  d.className = 'row';
+  d.innerHTML = `<div class="name">${name}</div><div class="val ${cls || ''}">${value}</div>`;
+  out.appendChild(d);
+  lines.push(`${name}: ${String(value).replace(/<[^>]+>/g, '')}`);
+}
+
+/* ?nosw=1 makes the service worker pass these through, so we measure
+   what the host returns rather than what our own cache returns */
+const DATA = new URL('data/world.pmtiles?nosw=1', location.href).href;
+
+async function head(url) {
+  try {
+    const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-15' } });
+    const buf = await r.arrayBuffer();
+    return { status: r.status, buf,
+             type: r.headers.get('content-type'),
+             enc: r.headers.get('content-encoding'),
+             range: r.headers.get('content-range'),
+             len: r.headers.get('content-length'),
+             accept: r.headers.get('accept-ranges'),
+             cf: r.headers.get('cf-cache-status') };
+  } catch (e) { return { error: String(e) }; }
+}
+
+(async () => {
+  row('page origin', location.origin);
+  row('secure context', String(window.isSecureContext), window.isSecureContext ? 'ok' : 'bad');
+  row('service worker API', ('serviceWorker' in navigator) ? 'available' : 'missing',
+      ('serviceWorker' in navigator) ? 'ok' : 'bad');
+
+  // --- shell files -------------------------------------------------
+  for (const f of ['app.js', 'app.css', 'manifest.webmanifest',
+                   'vendor/maplibre-gl.js', 'vendor/pmtiles.js',
+                   'fonts/NotoSans-Bold/0-255.pbf', 'icons/icon-192.png']) {
+    try {
+      const r = await fetch(new URL(f + '?nosw=1', location.href).href, { method: 'GET' });
+      row(f, `${r.status} ${r.headers.get('content-type') || ''} ${r.headers.get('content-length') || ''}`,
+          r.ok ? 'ok' : 'bad');
+    } catch (e) { row(f, 'FETCH FAILED — ' + e, 'bad'); }
+  }
+
+  // --- the archive -------------------------------------------------
+  const h = await head(DATA);
+  let verdict, cls = 'bad';
+
+  if (h.error) {
+    row('ranged GET', 'FAILED — ' + h.error, 'bad');
+    // A failed ranged GET can mean "missing" or "present but undecodable".
+    // HEAD never decodes a body, so it tells the two apart.
+    let hd = null;
+    try {
+      const r = await fetch(DATA, { method: 'HEAD' });
+      hd = { status: r.status, enc: r.headers.get('content-encoding'),
+             type: r.headers.get('content-type'), len: r.headers.get('content-length') };
+    } catch (e) { /* leave hd null */ }
+
+    if (hd) {
+      row('HEAD probe', `${hd.status}  type=${hd.type || '-'}  encoding=${hd.enc || 'none'}  length=${hd.len || '-'}`,
+          hd.status < 400 ? 'warn' : 'bad');
+    }
+
+    if (hd && hd.status >= 200 && hd.status < 300) {
+      verdict = 'The archive <b>is there</b> — HEAD returned ' + hd.status + ' — but the ranged read failed (' +
+                h.error + '). That is a transport-encoding problem' +
+                (hd.enc ? ' (<code>content-encoding: ' + hd.enc + '</code>)' : '') +
+                ': the host is re-compressing the file, so byte offsets no longer line up. ' +
+                'Deploy the updated <code>_headers</code>, which pins the content type and sets <code>no-transform</code>. ' +
+                'The updated <code>app.js</code> also falls back to downloading the archive whole, so the map works either way.';
+      cls = 'warn';
+    } else if (hd) {
+      verdict = 'HEAD returned <b>' + hd.status + '</b> — the archive is not being served. Confirm <code>data/world.pmtiles</code> is inside the folder you deployed.';
+    } else {
+      verdict = 'The archive could not be fetched at all. Most likely it was not uploaded — check that <code>data/world.pmtiles</code> exists in the deployment.';
+    }
+  } else {
+    row('status', h.status, h.status === 206 ? 'ok' : 'bad');
+    row('content-type', h.type || '(none)');
+    row('content-encoding', h.enc || '(none)', h.enc ? 'bad' : 'ok');
+    row('content-range', h.range || '(none)', h.range ? 'ok' : 'bad');
+    row('accept-ranges', h.accept || '(none)');
+    row('bytes returned', h.buf ? h.buf.byteLength : 0, (h.buf && h.buf.byteLength === 16) ? 'ok' : 'bad');
+    if (h.cf) row('cf-cache-status', h.cf);
+
+    let magic = '(n/a)';
+    if (h.buf && h.buf.byteLength >= 8) {
+      const b = new Uint8Array(h.buf);
+      magic = new TextDecoder().decode(b.slice(0, 7)) + ' v' + b[7];
+    }
+    const good = magic.startsWith('PMTiles');
+    row('archive magic', magic, good ? 'ok' : 'bad');
+
+    if (h.status === 404) {
+      verdict = 'The archive returns <b>404</b>. It was not uploaded. Confirm <code>data/world.pmtiles</code> is inside the folder you deployed, and that you deployed <code>dist</code> itself rather than its parent.';
+    } else if (h.status === 200 && h.buf && h.buf.byteLength > 16) {
+      verdict = 'The host <b>ignored the Range header</b> and returned the whole file. PMTiles reads byte ranges, so nothing renders. The app version you have now falls back to downloading the archive whole — redeploy with the updated <code>app.js</code>.';
+      cls = 'warn';
+    } else if (h.enc) {
+      verdict = `The archive is being served with <b>content-encoding: ${h.enc}</b>. Ranges then apply to compressed bytes and PMTiles reads garbage. Add <code>no-transform</code> and an explicit <code>Content-Type: application/octet-stream</code> in <code>_headers</code> — the updated <code>_headers</code> in the bundle does this.`;
+      cls = 'warn';
+    } else if (!good) {
+      verdict = 'The first bytes are not a PMTiles header, so something is rewriting or truncating the response. Check for a proxy, redirect, or a 4xx/5xx HTML error body being returned with a 200.';
+    } else if (h.status === 206 && good) {
+      verdict = 'Range requests work and the archive header is valid. <b>Tiles should load.</b> If the globe is still blank, hard-reload to clear a stale service worker — on the deployed site open it once, then reload.';
+      cls = 'ok';
+    } else {
+      verdict = 'Unexpected combination — send the report below.';
+    }
+  }
+
+  // --- optional imagery archive ------------------------------------
+  const SAT = new URL('data/basemap.pmtiles?nosw=1', location.href).href;
+  const sh = await head(SAT);
+  if (sh.error) {
+    row('data/basemap.pmtiles', 'not reachable — ' + sh.error, 'warn');
+  } else if (sh.status === 404) {
+    row('data/basemap.pmtiles', '404 — imagery basemap not deployed (optional)', 'warn');
+  } else {
+    const sb = sh.buf && sh.buf.byteLength >= 8 ? new Uint8Array(sh.buf) : null;
+    const sok = sb && new TextDecoder().decode(sb.slice(0, 7)) === 'PMTiles';
+    row('data/basemap.pmtiles', `${sh.status}  encoding=${sh.enc || 'none'}  magic=${sok ? 'PMTiles' : 'bad'}`,
+        sok ? 'ok' : 'warn');
+  }
+
+  // --- service worker state ---------------------------------------
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    row('service worker', reg ? ('registered, ' + (reg.active ? 'active' : 'not active')) : 'none');
+    const names = await caches.keys();
+    for (const n of names) row('cache ' + n, (await (await caches.open(n)).keys()).length + ' entries');
+  } catch (e) { row('service worker', String(e), 'warn'); }
+
+  const v = document.getElementById('verdict');
+  v.innerHTML = verdict;
+  v.style.borderColor = cls === 'ok' ? '#57d98b' : cls === 'warn' ? '#ffc861' : '#ff7a7a';
+  lines.unshift('VERDICT: ' + verdict.replace(/<[^>]+>/g, ''));
+  document.getElementById('report').textContent = lines.join('\n');
+})();
+
+document.getElementById('reset').addEventListener('click', async () => {
+  const b = document.getElementById('reset');
+  b.textContent = 'Clearing…';
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(regs.map((r) => r.unregister()));
+    const names = await caches.keys();
+    await Promise.all(names.map((n) => caches.delete(n)));
+    b.textContent = 'Cleared — reopen the app';
+  } catch (e) { b.textContent = 'Failed: ' + e; }
+});
+
+document.getElementById('copy').addEventListener('click', () => {
+  navigator.clipboard.writeText(document.getElementById('report').textContent)
+    .then(() => { document.getElementById('copy').textContent = 'Copied'; });
+});
+</script>
+</body>
+</html>

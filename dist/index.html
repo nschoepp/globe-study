@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Everything is served from this site except the optional Sentinel-2 imagery tiles.
+     MapLibre runs its tile worker from a blob: URL and sets inline styles. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.maps.eox.at; connect-src 'self' https://tiles.maps.eox.at; worker-src 'self' blob:; child-src blob:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<title>Globe Study</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="An offline 3D globe for studying world geography: country borders, names, provinces and cities as independent layers.">
+<meta name="theme-color" content="#080c14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Globe">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="boot" class="boot"><div class="boot-inner"><div class="spinner"></div><p id="boot-msg">Loading globe…</p></div></div>
+
+<!-- top-left: mode + reset -->
+<div class="topbar">
+  <button id="btn-quiz" class="pill" aria-pressed="false" aria-haspopup="menu" aria-expanded="false" aria-controls="quiz-menu">Quiz</button>
+  <button id="btn-home" class="pill icon" title="Reset view" aria-label="Reset view">⌂</button>
+  <button id="btn-basemap" class="pill icon" title="Switch between the study map and satellite imagery" aria-label="Switch basemap" aria-pressed="false" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18l5.5-7 3.5 3.5L15 11l6 7z"/><circle cx="8" cy="7" r="1.7"/></svg>
+  </button>
+  <button id="btn-offline" class="pill icon" title="Save map data for offline use" aria-label="Save for offline" hidden>↓</button>
+  <button id="btn-about" class="pill icon" title="About and credits" aria-label="About and credits" aria-haspopup="dialog" aria-controls="about">i</button>
+</div>
+
+<!-- quiz picker, opened by the Quiz button -->
+<div id="quiz-menu" class="quiz-menu" role="menu" hidden>
+  <button role="menuitemradio" aria-checked="false" data-quiz="countries">
+    <b>Countries</b><span>Every country, continuous — no limit</span></button>
+  <button role="menuitemradio" aria-checked="false" data-quiz="islands">
+    <b>Islands</b><span>Island countries only, continuous</span></button>
+  <button role="menuitemradio" aria-checked="false" data-quiz="cities">
+    <b>Cities</b><span>Tap where the city is, scored by distance</span></button>
+  <button role="menuitemradio" aria-checked="false" data-quiz="provinces">
+    <b>Provinces (BR/CN/IN/MX)</b><span>States &amp; provinces of Brazil, China, India, Mexico</span></button>
+  <button role="menuitemradio" aria-checked="false" data-quiz="russia">
+    <b>Russia</b><span>Russian cities with their region, scored by distance</span></button>
+  <button role="menuitem" id="quiz-stop" class="stop" hidden><b>Stop quiz</b></button>
+</div>
+
+<!-- quiz banner -->
+<div id="quiz" class="quiz" hidden>
+  <div class="quiz-row">
+    <div class="quiz-prompt">
+      <span class="quiz-label" id="quiz-label">Find</span>
+      <strong id="quiz-target">—</strong>
+    </div>
+    <div class="quiz-score"><span id="quiz-streak">0</span><small id="quiz-score-label">streak</small></div>
+  </div>
+  <div class="quiz-row quiz-sub">
+    <span id="quiz-feedback">Tap the globe</span>
+    <span class="quiz-stats" id="quiz-stats">0/0</span>
+  </div>
+</div>
+
+<!-- info card -->
+<div id="info" class="info" hidden>
+  <button id="info-close" class="info-close" aria-label="Close">×</button>
+  <div id="info-title" class="info-title"></div>
+  <div id="info-sub" class="info-sub"></div>
+  <div id="info-meta" class="info-meta"></div>
+</div>
+
+<!-- bottom layer toggles -->
+<nav class="toolbar" id="toolbar">
+  <button class="toggle" data-layer="borders"   aria-pressed="true">
+    <span class="glyph" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M3 7c4 2 6-2 10 0s5 3 8 1M4 17c3-3 7 1 10-1s5 1 6 2" /></svg>
+    </span><span class="lbl">Borders</span>
+  </button>
+  <button class="toggle" data-layer="countries" aria-pressed="true">
+    <span class="glyph" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><text x="12" y="17" text-anchor="middle" font-size="15" font-weight="700" fill="currentColor" stroke="none">A</text></svg>
+    </span><span class="lbl">Countries</span>
+  </button>
+  <button class="toggle" data-layer="provinceBorders" aria-pressed="false">
+    <span class="glyph" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 12h16M12 5v7M12 12l5 7" stroke-dasharray="2.5 2.5"/></svg>
+    </span><span class="lbl">Province Borders</span>
+  </button>
+  <button class="toggle" data-layer="provinces" aria-pressed="false">
+    <span class="glyph" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><text x="12" y="15" text-anchor="middle" font-size="12" font-weight="600" fill="currentColor" stroke="none">Ab</text><path d="M5 19.5h14" stroke-dasharray="2.5 2.5"/></svg>
+    </span><span class="lbl">Provinces</span>
+  </button>
+  <button class="toggle" data-layer="cities"    aria-pressed="false">
+    <span class="glyph" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><circle cx="7" cy="9" r="2"/><circle cx="16" cy="7" r="2"/><circle cx="12" cy="16" r="2"/><circle cx="19" cy="15" r="2"/></svg>
+    </span><span class="lbl">Cities</span>
+  </button>
+</nav>
+
+<!-- first-run / install hint -->
+<div id="hint" class="hint" hidden>
+  <p id="hint-text"></p>
+  <button id="hint-ok" class="pill solid">Got it</button>
+</div>
+
+<!-- about / credits, opened by the i button -->
+<div id="about" class="about" role="dialog" aria-modal="true" aria-labelledby="about-title" hidden>
+  <div class="about-card">
+    <button id="about-close" class="info-close" aria-label="Close">×</button>
+    <h2 id="about-title">Globe Study</h2>
+    <p>A free, non-commercial tool for drilling world geography. No accounts, no ads, no tracking.
+       The quiz modes are inspired by <a href="https://maptap.gg" target="_blank" rel="noopener">MapTap</a>;
+       this project is not affiliated with it.</p>
+
+    <h3>Privacy</h3>
+    <p>Your settings and scores are stored only in this browser. In <b>Satellite</b> mode, imagery
+       tiles are fetched from EOX&rsquo;s tile service, which (like any web server) sees your IP
+       address. The study map makes no requests to anyone else.</p>
+
+    <h3>Borders and names</h3>
+    <p>Borders and place names come from Natural Earth and follow its default (de facto) depiction
+       of disputed areas. Places in Crimea are left out of the city quizzes, because Natural Earth
+       files them under Russia while most countries recognise the area as part of Ukraine.</p>
+
+    <h3>Credits</h3>
+    <ul>
+      <li>Map data: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a> (public domain)</li>
+      <li>Satellite imagery: <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by
+          <a href="https://eox.at" target="_blank" rel="noopener">EOX IT Services GmbH</a>
+          (contains modified Copernicus Sentinel data 2024), CC BY-NC-SA 4.0</li>
+      <li>Globe-scale imagery: <a href="https://visibleearth.nasa.gov/collection/1484/blue-marble" target="_blank" rel="noopener">NASA Blue Marble</a> (public domain)</li>
+      <li><a href="https://maplibre.org/" target="_blank" rel="noopener">MapLibre GL JS</a> &mdash;
+          <a href="licenses/maplibre-gl-LICENSE.txt" target="_blank">BSD-3-Clause</a></li>
+      <li><a href="https://protomaps.com/" target="_blank" rel="noopener">PMTiles</a> by Protomaps &mdash;
+          <a href="licenses/pmtiles-LICENSE.txt" target="_blank">BSD-3-Clause</a></li>
+      <li><a href="https://notofonts.github.io/" target="_blank" rel="noopener">Noto Sans</a> (label glyphs) &mdash;
+          <a href="licenses/NotoSans-OFL.txt" target="_blank">SIL Open Font License 1.1</a></li>
+    </ul>
+
+    <p class="about-foot"><a href="licenses/" target="_blank">All licences</a> &middot;
+       <a href="diag.html">Diagnostics</a></p>
+  </div>
+</div>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/pmtiles.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

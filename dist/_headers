@@ -1,0 +1,44 @@
+# Cloudflare Pages header rules
+
+# Every response: no framing by other sites, no MIME sniffing, minimal referrer.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+
+# The PMTiles archive is read with byte-range requests. Pin the content type
+# and forbid transforms — if a CDN compresses it, the ranges apply to the
+# compressed bytes and the reader gets garbage.
+/data/*
+  Content-Type: application/octet-stream
+  Cache-Control: public, max-age=31536000, immutable, no-transform
+  Access-Control-Allow-Origin: *
+
+# Glyph PBFs are already compact binary; leave them alone too.
+/fonts/*
+  Content-Type: application/x-protobuf
+  Cache-Control: public, max-age=31536000, immutable, no-transform
+
+/vendor/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/icons/*
+  Cache-Control: public, max-age=604800
+
+# The shell must be revalidated or the service worker can never update itself.
+/index.html
+  Cache-Control: no-cache
+
+/diag.html
+  Cache-Control: no-cache
+
+/app.js
+  Cache-Control: no-cache
+
+/app.css
+  Cache-Control: no-cache
+
+/sw.js
+  Cache-Control: no-cache

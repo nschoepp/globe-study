@@ -1,0 +1,15 @@
+{
+  "name": "globe-study",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "A 3D globe PWA for studying world geography — toggleable borders, country names, provinces and cities, offline.",
+  "scripts": {
+    "start": "node build/serve.js 8080",
+    "test": "node test.js",
+    "deploy": "wrangler pages deploy dist --project-name globe-study"
+  },
+  "devDependencies": {
+    "playwright": "^1.62.0"
+  }
+}
